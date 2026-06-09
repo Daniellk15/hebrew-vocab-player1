@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hebrew Vocabulary Audio Loop - iPad Fixed</title>
+  <style>
+    :root { --bg:#f6f6f6; --card:#fff; --text:#111; --muted:#555; --border:#cfcfcf; }
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin:0; padding:16px; background:var(--bg); color:var(--text); }
+    .container { max-width:860px; margin:auto; background:var(--card); padding:20px; border-radius:16px; box-shadow:0 4px 18px rgba(0,0,0,.08); }
+    h1 { font-size:1.45rem; margin:0 0 8px; }
+    label { font-weight:650; display:block; margin-top:14px; }
+    textarea { width:100%; height:230px; font-size:1rem; padding:12px; border:1px solid var(--border); border-radius:10px; box-sizing:border-box; resize:vertical; }
+    input, select { font-size:1rem; padding:9px; border-radius:9px; border:1px solid #bbb; margin-top:6px; max-width:100%; box-sizing:border-box; }
+    .row { display:flex; flex-wrap:wrap; gap:14px; align-items:end; }
+    .field { flex:1 1 185px; }
+    button { font-size:1.02rem; padding:12px 16px; border:0; border-radius:11px; margin:10px 8px 0 0; cursor:pointer; background:#111; color:white; }
+    button.secondary { background:#555; } button.danger { background:#9b1c1c; } button:disabled { opacity:.5; cursor:not-allowed; }
+    .status { margin-top:16px; padding:12px; border-radius:10px; background:#f0f0f0; min-height:48px; font-size:1.03rem; }
+    .currentHebrew { direction:rtl; font-size:1.65rem; font-weight:750; }
+    .currentTranslation { font-size:1.2rem; font-weight:600; }
+    .hint, .small { color:var(--muted); line-height:1.38; } .hint { font-size:.95rem; } .small { font-size:.9rem; }
+    .warning { background:#fff5d6; border:1px solid #e0bd55; padding:10px; border-radius:10px; margin-top:12px; }
+    .ok { background:#edf8ed; border:1px solid #80b780; padding:10px; border-radius:10px; margin-top:12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>Hebrew Vocabulary Audio Loop</h1>
+  <p class="hint">Paste Hebrew + translation pairs. This version is adjusted for iPad/Safari voice loading. On iPad, first tap <b>Start / Refresh Voices</b>, then test Hebrew and translation.</p>
+
+  <label for="wordList">Word list</label>
+  <textarea id="wordList">אחד
+One m
+-
+אחת
+One f
+-
+שנים
+Two m
+-
+שתים
+Two f
+-
+שלושה
+Three m
+-
+שלוש
+Three f
+-
+ארבעה
+Four m
+-
+ארבע
+Four f
+-
+חמישה
+Five m
+-
+חמש
+Five f</textarea>
+
+  <button id="startBtn" type="button">Start / Refresh Voices</button>
+  <button id="previewBtn" type="button" class="secondary">Preview Parsed List</button>
+  <div id="previewBox" class="status" style="display:none"></div>
+
+  <div class="row">
+    <div class="field">
+      <label for="translationLang">Output / translation language</label>
+      <select id="translationLang">
+        <option value="ru-RU">Russian</option>
+        <option value="en-US" selected>English</option>
+        <option value="es-ES">Spanish</option>
+        <option value="fr-FR">French</option>
+        <option value="de-DE">German</option>
+        <option value="custom">Other / custom</option>
+      </select>
+    </div>
+    <div class="field" id="customLangWrap" style="display:none">
+      <label for="customLang">Custom language code</label>
+      <input id="customLang" value="ru-RU" placeholder="ru-RU, en-US, he-IL">
+    </div>
+    <div class="field"><label for="repeats">Repeats per pair</label><input id="repeats" type="number" min="1" max="10" value="2"></div>
+    <div class="field"><label for="pause">Pause, seconds</label><input id="pause" type="number" min="0" max="10" step="0.25" value="1"></div>
+    <div class="field"><label for="rate">Speech speed</label><select id="rate"><option value="0.45">Extra slow</option><option value="0.6">Very slow</option><option value="0.75" selected>Slow</option><option value="1">Normal</option><option value="1.25">Fast</option></select></div>
+  </div>
+
+  <div class="row">
+    <div class="field"><label for="heVoice">Hebrew voice</label><select id="heVoice"><option value="LANG_ONLY">Use Hebrew language setting</option></select><button id="testHebrewBtn" type="button" class="secondary">Test Hebrew</button></div>
+    <div class="field"><label for="translationVoice">Translation voice</label><select id="translationVoice"><option value="LANG_ONLY">Use selected language setting</option></select><button id="testTranslationBtn" type="button" class="secondary">Test Translation</button></div>
+  </div>
+
+  <div id="voiceMessage" class="warning">Tap <b>Start / Refresh Voices</b>. If the dropdowns still show no voice names, the app will still try to speak using language codes.</div>
+
+  <button id="playBtn" type="button">Play Loop</button>
+  <button id="pauseBtn" type="button" class="secondary" disabled>Pause</button>
+  <button id="resumeBtn" type="button" class="secondary" disabled>Resume</button>
+  <button id="stopBtn" type="button" class="danger" disabled>Stop</button>
+
+  <div class="status" id="status">Ready. Tap Start / Refresh Voices first on iPad.</div>
+  <p class="small">Tip: open this file in Safari/Chrome, not the Files preview screen. Files preview often shows the page but does not run the app correctly.</p>
+</div>
+
+<script>
+(function(){
+  'use strict';
+  const synth = window.speechSynthesis || null;
+  let voices = [];
+  let shouldStop = false;
+  let isPlaying = false;
+  const $ = id => document.getElementById(id);
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  function escapeHTML(str){ return String(str).replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c])); }
+  function containsHebrew(text){ return /[\u0590-\u05FF]/.test(text || ''); }
+  function isSeparator(line){ return /^[-–—]+$/.test((line || '').trim()); }
+  function langBase(lang){ return String(lang || '').toLowerCase().split('-')[0]; }
+  function getTranslationLang(){ const v=$('translationLang').value; return v==='custom' ? ($('customLang').value.trim() || 'en-US') : v; }
+
+  function parsePairs(){
+    const raw = $('wordList').value || '';
+    const lines = raw.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    const pairs = [];
+    for (let i=0; i<lines.length; i++){
+      let line = lines[i];
+      if (isSeparator(line)) continue;
+
+      // Supports: שלום - hello, שלום = hello, שלום [tab] hello
+      const m = line.match(/^(.+?)\s*(?:-|–|—|=|\t)\s*(.+)$/);
+      if (m && containsHebrew(m[1])) { pairs.push({he:m[1].trim(), tr:m[2].trim()}); continue; }
+
+      // Supports the block style: Hebrew line, translation line, optional separator
+      if (containsHebrew(line)){
+        let j = i + 1;
+        while (j < lines.length && isSeparator(lines[j])) j++;
+        if (j < lines.length && !containsHebrew(lines[j]) && !isSeparator(lines[j])){
+          pairs.push({he:line, tr:lines[j]});
+          i = j;
+        }
+      }
+    }
+    return pairs;
+  }
+
+  function previewParsedList(){
+    const pairs = parsePairs();
+    const box = $('previewBox');
+    box.style.display = 'block';
+    if (!pairs.length){ box.textContent = 'No word pairs recognized. Make sure each Hebrew line is followed by its translation line.'; return; }
+    box.innerHTML = '<b>Recognized ' + pairs.length + ' pairs:</b><br>' + pairs.slice(0,40).map((p,i)=>
+      '<div><b>'+(i+1)+'.</b> <span dir="rtl">'+escapeHTML(p.he)+'</span> — '+escapeHTML(p.tr)+'</div>'
+    ).join('') + (pairs.length>40 ? '<div>...</div>' : '');
+  }
+
+  function bestVoice(lang){
+    const exact = voices.find(v => String(v.lang).toLowerCase() === String(lang).toLowerCase());
+    if (exact) return exact;
+    const base = langBase(lang);
+    return voices.find(v => langBase(v.lang) === base) || null;
+  }
+
+  function populateVoiceSelect(selectId, lang, fallbackText){
+    const sel = $(selectId);
+    sel.innerHTML = '';
+    const langOnly = document.createElement('option');
+    langOnly.value = 'LANG_ONLY';
+    langOnly.textContent = fallbackText;
+    sel.appendChild(langOnly);
+    const matches = voices.filter(v => langBase(v.lang) === langBase(lang));
+    matches.forEach(v => {
+      const opt = document.createElement('option');
+      opt.value = String(voices.indexOf(v));
+      opt.textContent = v.name + ' (' + v.lang + ')';
+      sel.appendChild(opt);
+    });
+    const best = bestVoice(lang);
+    if (best) sel.value = String(voices.indexOf(best));
+  }
+
+  function refreshVoiceUI(){
+    if (!synth){ $('status').textContent = 'This browser does not support text-to-speech.'; return; }
+    voices = synth.getVoices() || [];
+    populateVoiceSelect('heVoice', 'he-IL', 'Use Hebrew language setting');
+    populateVoiceSelect('translationVoice', getTranslationLang(), 'Use selected language setting');
+    const he = bestVoice('he-IL');
+    const tr = bestVoice(getTranslationLang());
+    const msg = $('voiceMessage');
+    if (voices.length === 0){
+      msg.className = 'warning';
+      msg.innerHTML = 'No voice list was returned by the browser yet. This is common on iPad. You can still try Test Hebrew / Test Translation because the app will use language codes directly.';
+      $('status').textContent = 'Voice list not available yet, but speaking may still work. Try the test buttons.';
+    } else {
+      msg.className = (he && tr) ? 'ok' : 'warning';
+      msg.innerHTML = 'Voices loaded: ' + voices.length + '. Hebrew: ' + (he ? he.name + ' (' + he.lang + ')' : 'not listed; will try he-IL') + '. Translation: ' + (tr ? tr.name + ' (' + tr.lang + ')' : 'not listed; will try selected language') + '.';
+      $('status').textContent = 'Ready.';
+    }
+  }
+
+  async function startVoices(){
+    if (!synth){ $('status').textContent = 'This browser does not support text-to-speech.'; return; }
+    // iOS/Safari needs speech to be triggered by a tap before voices become usable.
+    try {
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance('start');
+      u.lang = 'en-US';
+      u.volume = 0.01;
+      synth.speak(u);
+      await sleep(250);
+      synth.cancel();
+    } catch(e) {}
+    refreshVoiceUI();
+    for (let i=0; i<8 && voices.length===0; i++) { await sleep(300); refreshVoiceUI(); }
+  }
+
+  function selectedVoice(selectValue, lang){
+    if (selectValue !== 'LANG_ONLY' && voices[Number(selectValue)]) return voices[Number(selectValue)];
+    return bestVoice(lang);
+  }
+
+  function speak(text, lang, selectValue){
+    return new Promise(resolve => {
+      if (!synth || !text || shouldStop) return resolve();
+      const u = new SpeechSynthesisUtterance(String(text));
+      u.lang = lang;
+      u.rate = Number($('rate').value) || 0.75;
+      u.pitch = 1; u.volume = 1;
+      const v = selectedVoice(selectValue, lang);
+      if (v) u.voice = v;
+      let done = false;
+      const finish = () => { if (!done){ done = true; resolve(); } };
+      u.onend = finish; u.onerror = finish;
+      synth.cancel();
+      setTimeout(() => { try { synth.speak(u); } catch(e) { finish(); } }, 60);
+      setTimeout(finish, Math.max(3500, String(text).length * 550));
+    });
+  }
+
+  function setButtons(playing){
+    isPlaying = playing;
+    $('playBtn').disabled = playing; $('pauseBtn').disabled = !playing; $('resumeBtn').disabled = !playing; $('stopBtn').disabled = !playing;
+  }
+
+  async function playLoop(){
+    await startVoices();
+    const pairs = parsePairs();
+    if (!pairs.length){ $('status').textContent = 'No valid pairs found. Tap Preview Parsed List to check the input.'; return; }
+    shouldStop = false; setButtons(true);
+    const repeats = Math.max(1, Math.min(10, parseInt($('repeats').value,10) || 1));
+    const pauseMs = Math.max(0, Number($('pause').value) || 0) * 1000;
+    while (!shouldStop){
+      for (const p of pairs){
+        for (let r=0; r<repeats && !shouldStop; r++){
+          $('status').innerHTML = '<div class="currentHebrew">'+escapeHTML(p.he)+'</div><div class="currentTranslation">'+escapeHTML(p.tr)+'</div><div class="small">Repeat '+(r+1)+' of '+repeats+'</div>';
+          await speak(p.he, 'he-IL', $('heVoice').value); await sleep(pauseMs);
+          await speak(p.tr, getTranslationLang(), $('translationVoice').value); await sleep(pauseMs);
+        }
+      }
+    }
+    if (synth) synth.cancel(); setButtons(false); $('status').textContent = 'Stopped.';
+  }
+
+  $('startBtn').addEventListener('click', startVoices);
+  $('previewBtn').addEventListener('click', previewParsedList);
+  $('playBtn').addEventListener('click', playLoop);
+  $('pauseBtn').addEventListener('click', () => synth && synth.pause());
+  $('resumeBtn').addEventListener('click', () => synth && synth.resume());
+  $('stopBtn').addEventListener('click', () => { shouldStop = true; if (synth) synth.cancel(); setButtons(false); });
+  $('testHebrewBtn').addEventListener('click', async () => { await startVoices(); await speak('שלום', 'he-IL', $('heVoice').value); });
+  $('testTranslationBtn').addEventListener('click', async () => { await startVoices(); const lang=getTranslationLang(); const sample = langBase(lang)==='ru' ? 'привет' : langBase(lang)==='en' ? 'hello' : 'hello'; await speak(sample, lang, $('translationVoice').value); });
+  $('translationLang').addEventListener('change', () => { $('customLangWrap').style.display = $('translationLang').value === 'custom' ? 'block' : 'none'; refreshVoiceUI(); });
+  $('customLang').addEventListener('change', refreshVoiceUI);
+  if (synth) { synth.onvoiceschanged = refreshVoiceUI; setTimeout(refreshVoiceUI, 100); setTimeout(refreshVoiceUI, 1000); }
+})();
+</script>
+</body>
+</html>
